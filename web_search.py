@@ -386,6 +386,7 @@ def _run_download(job_id: str, video_id: str, proxy: str | None) -> None:
                 return
             JOBS[job_id]["status"] = "running"
             JOBS[job_id]["started_at"] = time.time()
+            JOBS[job_id].pop("pause_reason", None)
 
         tail = []
         def record_line(line: str) -> None:
@@ -461,6 +462,7 @@ def _run_batch_download(job_id: str, source_url: str, source_type: str, proxy: s
                 return
             job["status"] = "running"
             job["started_at"] = time.time()
+            job.pop("pause_reason", None)
 
         tail = []
         def record_line(line: str) -> None:
