@@ -15,6 +15,7 @@ from pathlib import Path
 
 from library import ROOT, load_config
 from whytea import build_command, find_ytdlp
+from download_schedule import run_scheduled_process
 
 BLOCKS_PATH = ROOT / "blocked_content.json"
 JOBS: dict[str, dict] = {}
@@ -341,39 +342,32 @@ def _run_thumbnail_worker(job_id: str, video_id: str, proxy: str | None, cfg: di
 
 
 def _run_thumbnail_worker(job_id: str, video_id: str, proxy: str | None, cfg: dict) -> None:
-    process = None
     try:
         ytdlp = find_ytdlp()
         download_dir = ROOT / str(cfg["download_dir"])
         output = str(download_dir / "%(uploader)s" / "%(upload_date)s - %(title)s [%(id)s].%(ext)s")
-        command = [ytdlp, "--no-warnings", "--no-playlist", "--skip-download", "--write-thumbnail", "--convert-thumbnails", "jpg", "--output", output, "--extractor-args", "youtube:player_js_variant=tv", "--remote-components", "ejs:npm"]
+        command = [ytdlp, "--no-warnings", "--no-playlist", "--skip-download", "--write-thumbnail",
+                   "--convert-thumbnails", "jpg", "--output", output,
+                   "--extractor-args", "youtube:player_js_variant=tv", "--remote-components", "ejs:npm"]
         if proxy:
             command += ["--proxy", proxy]
         browser = str(cfg.get("cookies_from_browser", "")).strip()
         if browser:
             command += ["--cookies-from-browser", browser]
         command.append("https://www.youtube.com/watch?v=" + video_id)
-        with JOBS_LOCK:
-            if JOBS[job_id].get("cancel_requested"):
-                return
-            process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
-            JOBS[job_id]["thumbnail_process"] = process
-        _append_log(job_id, "[thumbnail] Starting separate thumbnail worker")
-        assert process.stdout is not None
-        for line in process.stdout:
-            if line.strip():
-                _append_log(job_id, "[thumbnail] " + line.rstrip())
-        code = process.wait()
-        if code:
-            _append_log(job_id, "[thumbnail] Worker exited with code " + str(code))
+        _append_log(job_id, "[thumbnail] Waiting for the download window")
+        code, paused = run_scheduled_process(
+            command, cfg,
+            on_output=lambda line: _append_log(job_id, "[thumbnail] " + line),
+        )
+        if paused:
+            _append_log(job_id, "[thumbnail] Paused until the next download window")
+        elif code:
+            _append_log(job_id, f"[thumbnail] Worker exited with code {code}")
     except Exception as exc:
         _append_log(job_id, "[thumbnail] " + str(exc))
-    finally:
-        with JOBS_LOCK:
-            if JOBS.get(job_id, {}).get("thumbnail_process") is process:
-                JOBS[job_id]["thumbnail_process"] = None
+
 def _run_download(job_id: str, video_id: str, proxy: str | None) -> None:
-    process = None
     try:
         cfg = load_config()
         command = build_command(find_ytdlp(), "https://www.youtube.com/watch?v=" + video_id, cfg, source_type="video", proxy=proxy, include_thumbnail=False)
@@ -385,29 +379,32 @@ def _run_download(job_id: str, video_id: str, proxy: str | None) -> None:
                 return
             JOBS[job_id]["status"] = "running"
             JOBS[job_id]["started_at"] = time.time()
-            process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
-            JOBS[job_id]["process"] = process
+
         tail = []
-        assert process.stdout is not None
-        for line in process.stdout:
-            line = line.rstrip()
-            if line:
-                _append_log(job_id, "[video] " + line)
-                match = PROGRESS_RE.search(line)
-                with JOBS_LOCK:
-                    if match:
-                        JOBS[job_id]["progress"] = min(100.0, max(0.0, float(match.group(1))))
-                    tail.append(line)
-                    tail = tail[-35:]
-                    JOBS[job_id]["output"] = tail[-12:]
-        code = process.wait()
+        def record_line(line: str) -> None:
+            _append_log(job_id, "[video] " + line)
+            match = PROGRESS_RE.search(line)
+            with JOBS_LOCK:
+                if match:
+                    JOBS[job_id]["progress"] = min(100.0, max(0.0, float(match.group(1))))
+                tail.append(line)
+                del tail[:-35]
+                JOBS[job_id]["output"] = tail[-12:]
+
+        code, paused = run_scheduled_process(command, cfg, on_output=record_line)
         thumb_thread.join(timeout=185)
         with JOBS_LOCK:
-            cancelled = JOBS[job_id].get("cancel_requested", False)
-            JOBS[job_id]["status"] = "cancelled" if cancelled else ("completed" if code == 0 else "failed")
-            JOBS[job_id]["returncode"] = code
-            JOBS[job_id]["output"] = tail[-20:]
-            JOBS[job_id]["finished_at"] = time.time()
+            job = JOBS[job_id]
+            cancelled = job.get("cancel_requested", False)
+            if paused and not cancelled:
+                job["status"] = "queued"
+                job["output"] = tail[-20:]
+                job["pause_reason"] = "Waiting for the next download window."
+            else:
+                job["status"] = "cancelled" if cancelled else ("completed" if code == 0 else "failed")
+                job["returncode"] = code
+                job["output"] = tail[-20:]
+                job["finished_at"] = time.time()
     except (Exception, SystemExit) as exc:
         with JOBS_LOCK:
             cancelled = JOBS.get(job_id, {}).get("cancel_requested", False)
@@ -444,41 +441,53 @@ def cancel_download(job_id: str) -> dict:
         return {k: v for k, v in JOBS[job_id].items() if k not in {"process", "thumbnail_process"}}
 
 def _run_batch_download(job_id: str, source_url: str, source_type: str, proxy: str | None) -> None:
-    process = None
     try:
         cfg = load_config()
         command = build_command(find_ytdlp(), source_url, cfg, source_type=source_type, proxy=proxy, include_thumbnail=True)
         command.insert(-1, "--newline")
         with JOBS_LOCK:
             job = JOBS.get(job_id)
-            if not job or job.get("cancel_requested"): return
-            job["status"] = "running"; job["started_at"] = time.time()
-            process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
-            job["process"] = process
-        tail=[]
-        assert process.stdout is not None
-        for line in process.stdout:
-            line=line.rstrip()
-            if line:
-                _append_log(job_id,line);tail.append(line);tail=tail[-35:]
-                match=PROGRESS_RE.search(line)
-                with JOBS_LOCK:
-                    if match: JOBS[job_id]["progress"]=min(100.0,max(0.0,float(match.group(1))))
-                    JOBS[job_id]["output"]=tail[-12:]
-        code=process.wait()
+            if not job or job.get("cancel_requested"):
+                return
+            job["status"] = "running"
+            job["started_at"] = time.time()
+
+        tail = []
+        def record_line(line: str) -> None:
+            _append_log(job_id, line)
+            tail.append(line)
+            del tail[:-35]
+            match = PROGRESS_RE.search(line)
+            with JOBS_LOCK:
+                if match:
+                    JOBS[job_id]["progress"] = min(100.0, max(0.0, float(match.group(1))))
+                JOBS[job_id]["output"] = tail[-12:]
+
+        code, paused = run_scheduled_process(command, cfg, on_output=record_line)
         with JOBS_LOCK:
-            job=JOBS[job_id];cancelled=job.get("cancel_requested",False)
-            job["status"]="cancelled" if cancelled else ("completed" if code==0 else "failed")
-            job["returncode"]=code;job["output"]=tail[-20:];job["finished_at"]=time.time()
-        _persist_jobs()
+            job = JOBS[job_id]
+            cancelled = job.get("cancel_requested", False)
+            if paused and not cancelled:
+                job["status"] = "queued"
+                job["output"] = tail[-20:]
+                job["pause_reason"] = "Waiting for the next download window."
+            else:
+                job["status"] = "cancelled" if cancelled else ("completed" if code == 0 else "failed")
+                job["returncode"] = code
+                job["output"] = tail[-20:]
+                job["finished_at"] = time.time()
     except Exception as exc:
         with JOBS_LOCK:
-            job=JOBS.get(job_id)
-            if job: job["status"]="cancelled" if job.get("cancel_requested") else "failed";job["error"]=str(exc);job["finished_at"]=time.time()
-        _append_log(job_id,"[error] "+str(exc))
+            job = JOBS.get(job_id)
+            if job:
+                job["status"] = "cancelled" if job.get("cancel_requested") else "failed"
+                job["error"] = str(exc)
+                job["finished_at"] = time.time()
+        _append_log(job_id, "[error] " + str(exc))
     finally:
         with JOBS_LOCK:
-            if job_id in JOBS: JOBS[job_id]["process"]=None
+            if job_id in JOBS:
+                JOBS[job_id]["process"] = None
         _persist_jobs()
 
 QUEUE_LOCK=threading.Lock()
