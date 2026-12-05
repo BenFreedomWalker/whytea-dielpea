@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import datetime as dt
+import os
 import queue
+import signal
 import subprocess
 import threading
 import time
@@ -60,14 +62,41 @@ def wait_for_download_time(
     return not (should_stop and should_stop())
 
 
-def _stop_process(process: subprocess.Popen) -> None:
+def process_group_options() -> dict:
+    """Start yt-dlp in an isolated process group so ffmpeg children can be stopped too."""
+    if os.name == "nt":
+        return {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
+    return {"start_new_session": True}
+
+
+def stop_process_tree(process: subprocess.Popen) -> None:
     if process.poll() is not None:
         return
-    process.terminate()
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            process.terminate()
+    else:
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
     try:
         process.wait(timeout=8)
     except subprocess.TimeoutExpired:
-        process.kill()
+        if os.name == "nt":
+            process.kill()
+        else:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
         process.wait()
 
 
@@ -100,6 +129,7 @@ def run_scheduled_process(
         encoding="utf-8",
         errors="replace",
         bufsize=1,
+        **process_group_options(),
     )
     if on_start:
         on_start(process)
@@ -121,7 +151,7 @@ def run_scheduled_process(
     while True:
         if schedule_enabled(cfg) and not is_download_time(cfg):
             for item in monitored:
-                _stop_process(item)
+                stop_process_tree(item)
             reader.join(timeout=2)
             if on_output:
                 on_output("[schedule] Window ended; download paused for the next window.")
