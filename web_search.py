@@ -336,31 +336,6 @@ def _run_thumbnail_worker(job_id: str, video_id: str, proxy: str | None, cfg: di
         if browser:
             command += ["--cookies-from-browser", browser]
         command.append("https://www.youtube.com/watch?v=" + video_id)
-        _append_log(job_id, "[thumbnail] Starting separate thumbnail worker")
-        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
-        for line in (result.stdout + "\n" + result.stderr).splitlines():
-            if line.strip():
-                _append_log(job_id, "[thumbnail] " + line.rstrip())
-        if result.returncode:
-            _append_log(job_id, f"[thumbnail] Worker exited with code {result.returncode}")
-    except Exception as exc:
-        _append_log(job_id, "[thumbnail] " + str(exc))
-
-
-def _run_thumbnail_worker(job_id: str, video_id: str, proxy: str | None, cfg: dict) -> None:
-    try:
-        ytdlp = find_ytdlp()
-        download_dir = ROOT / str(cfg["download_dir"])
-        output = str(download_dir / "%(uploader)s" / "%(upload_date)s - %(title)s [%(id)s].%(ext)s")
-        command = [ytdlp, "--no-warnings", "--no-playlist", "--skip-download", "--write-thumbnail",
-                   "--convert-thumbnails", "jpg", "--output", output,
-                   "--extractor-args", "youtube:player_js_variant=tv", "--remote-components", "ejs:npm"]
-        if proxy:
-            command += ["--proxy", proxy]
-        browser = str(cfg.get("cookies_from_browser", "")).strip()
-        if browser:
-            command += ["--cookies-from-browser", browser]
-        command.append("https://www.youtube.com/watch?v=" + video_id)
         _append_log(job_id, "[thumbnail] Waiting for the download window")
         code, paused = run_scheduled_process(
             command, cfg,
