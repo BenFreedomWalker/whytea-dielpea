@@ -40,10 +40,14 @@ def is_download_time(cfg: dict, now: dt.datetime | None = None) -> bool:
     return current >= start or current < end
 
 
-def wait_for_download_time(cfg: dict, *, poll_seconds: int = 20) -> None:
+def wait_for_download_time(
+    cfg: dict, *, poll_seconds: int = 20, should_stop: Callable[[], bool] | None = None
+) -> bool:
     if not schedule_enabled(cfg):
-        return
+        return not (should_stop and should_stop())
     while not is_download_time(cfg):
+        if should_stop and should_stop():
+            return False
         start = str(cfg.get("download_start", "02:00"))
         end = str(cfg.get("download_end", "07:00"))
         now = dt.datetime.now().astimezone()
@@ -53,6 +57,7 @@ def wait_for_download_time(cfg: dict, *, poll_seconds: int = 20) -> None:
             flush=True,
         )
         time.sleep(max(1, poll_seconds))
+    return not (should_stop and should_stop())
 
 
 def _stop_process(process: subprocess.Popen) -> None:
@@ -73,6 +78,7 @@ def run_scheduled_process(
     extra_processes: Iterable[subprocess.Popen] = (),
     on_output: Callable[[str], None] | None = None,
     on_start: Callable[[subprocess.Popen], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
     wait: bool = True,
 ) -> tuple[int, bool]:
     """Run a process only inside the configured window; terminate at its end.
@@ -80,8 +86,11 @@ def run_scheduled_process(
     Returns (exit_code, paused_by_schedule). yt-dlp can resume partial files
     because Whytea already enables --continue and --download-archive.
     """
-    if wait:
-        wait_for_download_time(cfg)
+    if wait and not wait_for_download_time(cfg, should_stop=should_stop):
+        return 130, False
+
+    if should_stop and should_stop():
+        return 130, False
 
     process = subprocess.Popen(
         command,
