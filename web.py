@@ -374,7 +374,7 @@ def write_config_file(data):
     tmp.write_text(json.dumps(data,ensure_ascii=False,indent=4)+'\n',encoding='utf-8');tmp.replace(path)
 
 def public_settings():
-    cfg=load_config();return {'proxy':cfg.get('proxy','socks5://127.0.0.1:10808'),'use_proxy':cfg.get('use_proxy',True),'cookies_from_browser':cfg.get('cookies_from_browser','firefox'),'no_shorts':cfg.get('no_shorts',True),'format_selector':cfg.get('format_selector','398+bestaudio/398'),'download_schedule_enabled':cfg.get('download_schedule_enabled',True),'download_start':cfg.get('download_start','02:00'),'download_end':cfg.get('download_end','07:00')
+    cfg=load_config();return {'proxy':cfg.get('proxy','socks5://127.0.0.1:10808'),'use_proxy':cfg.get('use_proxy',True),'cookies_from_browser':cfg.get('cookies_from_browser','firefox'),'no_shorts':cfg.get('no_shorts',True),'format_selector':cfg.get('format_selector','398+bestaudio/398'),'download_schedule_enabled':cfg.get('download_schedule_enabled',True),'download_start':cfg.get('download_start','02:00'),'download_end':cfg.get('download_end','07:00')}
 
 def scan_library_with_thumbnails():
     items=scan_library();cfg=load_config();root=(ROOT/str(cfg['download_dir'])).resolve()
