@@ -15,7 +15,7 @@ from pathlib import Path
 
 from library import ROOT, load_config
 from whytea import build_command, find_ytdlp
-from download_schedule import run_scheduled_process
+from download_schedule import run_scheduled_process, wait_for_download_time
 
 BLOCKS_PATH = ROOT / "blocked_content.json"
 JOBS: dict[str, dict] = {}
@@ -377,6 +377,7 @@ def _run_thumbnail_worker(job_id: str, video_id: str, proxy: str | None, cfg: di
 def _run_download(job_id: str, video_id: str, proxy: str | None) -> None:
     try:
         cfg = load_config()
+        wait_for_download_time(cfg)
         command = build_command(find_ytdlp(), "https://www.youtube.com/watch?v=" + video_id, cfg, source_type="video", proxy=proxy, include_thumbnail=False)
         thumb_thread = threading.Thread(target=_run_thumbnail_worker, args=(job_id, video_id, proxy, cfg), daemon=True)
         thumb_thread.start()
@@ -454,6 +455,7 @@ def cancel_download(job_id: str) -> dict:
 def _run_batch_download(job_id: str, source_url: str, source_type: str, proxy: str | None) -> None:
     try:
         cfg = load_config()
+        wait_for_download_time(cfg)
         command = build_command(find_ytdlp(), source_url, cfg, source_type=source_type, proxy=proxy, include_thumbnail=True)
         command.insert(-1, "--newline")
         with JOBS_LOCK:
