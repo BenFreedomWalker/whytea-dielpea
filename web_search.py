@@ -341,6 +341,7 @@ def _run_thumbnail_worker(job_id: str, video_id: str, proxy: str | None, cfg: di
             command, cfg,
             on_output=lambda line: _append_log(job_id, "[thumbnail] " + line),
             on_start=lambda process: _set_job_process(job_id, "thumbnail_process", process),
+            should_stop=lambda: JOBS.get(job_id, {}).get("cancel_requested", False),
         )
         if paused:
             _append_log(job_id, "[thumbnail] Paused until the next download window")
@@ -352,7 +353,8 @@ def _run_thumbnail_worker(job_id: str, video_id: str, proxy: str | None, cfg: di
 def _run_download(job_id: str, video_id: str, proxy: str | None) -> None:
     try:
         cfg = load_config()
-        wait_for_download_time(cfg)
+        if not wait_for_download_time(cfg, should_stop=lambda: JOBS.get(job_id, {}).get("cancel_requested", False)):
+            return
         command = build_command(find_ytdlp(), "https://www.youtube.com/watch?v=" + video_id, cfg, source_type="video", proxy=proxy, include_thumbnail=False)
         thumb_thread = threading.Thread(target=_run_thumbnail_worker, args=(job_id, video_id, proxy, cfg), daemon=True)
         thumb_thread.start()
@@ -378,6 +380,7 @@ def _run_download(job_id: str, video_id: str, proxy: str | None) -> None:
         code, paused = run_scheduled_process(
             command, cfg, on_output=record_line,
             on_start=lambda process: _set_job_process(job_id, "process", process),
+            should_stop=lambda: JOBS.get(job_id, {}).get("cancel_requested", False),
         )
         thumb_thread.join(timeout=185)
         with JOBS_LOCK:
