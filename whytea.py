@@ -10,6 +10,8 @@ import sys
 import time
 from pathlib import Path
 
+from download_schedule import run_scheduled_process, wait_for_download_time
+
 ROOT = Path(__file__).resolve().parent
 CONFIG_PATH = ROOT / "config.json"
 SOURCES_PATH = ROOT / "sources.txt"
@@ -205,26 +207,34 @@ def run_source(
     print(f"\n=== {source} ===")
     cmd = build_command(ytdlp, source, cfg, source_type, proxy, format_override)
     thumb_cmd = build_thumbnail_command(ytdlp, source, cfg, source_type, proxy)
-    print("Starting separate thumbnail worker.")
-    try:
-        thumbnail_process = subprocess.Popen(thumb_cmd)
-    except OSError as exc:
-        thumbnail_process = None
-        print(f"Could not start thumbnail worker: {exc}")
-    print("Running video/audio downloader.")
-    try:
-        code = subprocess.call(cmd)
-        if thumbnail_process is not None:
-            thumb_code = thumbnail_process.wait()
-            if thumb_code:
-                print(f"Thumbnail worker exited with code {thumb_code}; video result is unchanged.")
-        return code
-    except KeyboardInterrupt:
-        if thumbnail_process is not None:
-            thumbnail_process.terminate()
-        print("\nStopped by user.")
-        return 130
 
+    while True:
+        wait_for_download_time(cfg)
+        print("Starting separate thumbnail worker.")
+        try:
+            thumbnail_process = subprocess.Popen(thumb_cmd)
+        except OSError as exc:
+            thumbnail_process = None
+            print(f"Could not start thumbnail worker: {exc}")
+
+        print("Running video/audio downloader.")
+        try:
+            code, paused = run_scheduled_process(
+                cmd,
+                cfg,
+                extra_processes=[thumbnail_process] if thumbnail_process is not None else (),
+                on_output=lambda line: print(line, flush=True),
+                wait=False,
+            )
+            if paused:
+                print("Download paused at the end of the schedule; it will resume in the next window.")
+                continue
+            return code
+        except KeyboardInterrupt:
+            if thumbnail_process is not None and thumbnail_process.poll() is None:
+                thumbnail_process.terminate()
+            print("\nStopped by user.")
+            return 130
 
 def download_explicit(
     ytdlp: str, source: str, cfg: dict, source_type: str,
