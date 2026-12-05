@@ -148,27 +148,34 @@ def run_scheduled_process(
     reader.start()
     stream_finished = False
 
-    while True:
-        if schedule_enabled(cfg) and not is_download_time(cfg):
-            for item in monitored:
-                stop_process_tree(item)
-            reader.join(timeout=2)
-            if on_output:
-                on_output("[schedule] Window ended; download paused for the next window.")
-            return process.returncode if process.returncode is not None else SCHEDULE_PAUSED, True
-
-        try:
-            line = lines.get(timeout=0.5)
-            if line is None:
-                stream_finished = True
-            elif on_output and line:
-                on_output(line)
-        except queue.Empty:
-            pass
-
-        all_finished = all(item.poll() is not None for item in monitored)
-        if all_finished and stream_finished:
-            break
-
+    try:
+        while True:
+            if schedule_enabled(cfg) and not is_download_time(cfg):
+                for item in monitored:
+                    stop_process_tree(item)
+                reader.join(timeout=2)
+                if on_output:
+                    on_output("[schedule] Window ended; download paused for the next window.")
+                return process.returncode if process.returncode is not None else SCHEDULE_PAUSED, True
+    
+            try:
+                line = lines.get(timeout=0.5)
+                if line is None:
+                    stream_finished = True
+                elif on_output and line:
+                    on_output(line)
+            except queue.Empty:
+                pass
+    
+            all_finished = all(item.poll() is not None for item in monitored)
+            if all_finished and stream_finished:
+                break
+    
+    
+    except KeyboardInterrupt:
+        for item in monitored:
+            stop_process_tree(item)
+        reader.join(timeout=2)
+        raise
     reader.join(timeout=2)
     return process.returncode or 0, False
