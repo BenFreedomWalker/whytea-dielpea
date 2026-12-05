@@ -342,6 +342,7 @@ def _run_thumbnail_worker(job_id: str, video_id: str, proxy: str | None, cfg: di
             on_output=lambda line: _append_log(job_id, "[thumbnail] " + line),
             on_start=lambda process: _set_job_process(job_id, "thumbnail_process", process),
             should_stop=lambda: JOBS.get(job_id, {}).get("cancel_requested", False),
+            wait=False,
         )
         if paused:
             _append_log(job_id, "[thumbnail] Paused until the next download window")
