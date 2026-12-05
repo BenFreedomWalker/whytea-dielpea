@@ -7,5 +7,8 @@
     "continue_downloads": true,
     "no_shorts": true,
     "cookies_from_browser": "firefox",
-    "extra_args": []
+    "extra_args": [],
+    "download_schedule_enabled": true,
+    "download_start": "02:00",
+    "download_end": "07:00"
 }
