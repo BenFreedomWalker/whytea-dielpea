@@ -15,7 +15,7 @@ from pathlib import Path
 
 from library import ROOT, load_config
 from whytea import build_command, find_ytdlp
-from download_schedule import run_scheduled_process, wait_for_download_time
+from download_schedule import run_scheduled_process, stop_process_tree, wait_for_download_time
 
 BLOCKS_PATH = ROOT / "blocked_content.json"
 JOBS: dict[str, dict] = {}
@@ -424,7 +424,7 @@ def cancel_download(job_id: str) -> dict:
         processes = [job.get("process"), job.get("thumbnail_process")]
     for process in processes:
         if process is not None and process.poll() is None:
-            process.terminate()
+            stop_process_tree(process)
     _append_log(job_id, "[cancel] Cancellation requested by user")
     _persist_jobs()
     with JOBS_LOCK:
