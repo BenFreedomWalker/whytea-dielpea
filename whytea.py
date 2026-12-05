@@ -209,7 +209,11 @@ def run_source(
     thumb_cmd = build_thumbnail_command(ytdlp, source, cfg, source_type, proxy)
 
     while True:
-        wait_for_download_time(cfg)
+        try:
+            wait_for_download_time(cfg)
+        except KeyboardInterrupt:
+            print("\\nStopped by user.")
+            return 130
         print("Starting separate thumbnail worker.")
         try:
             thumbnail_process = subprocess.Popen(thumb_cmd, **process_group_options())
