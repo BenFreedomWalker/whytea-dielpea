@@ -10,7 +10,7 @@ import sys
 import time
 from pathlib import Path
 
-from download_schedule import run_scheduled_process, wait_for_download_time
+from download_schedule import process_group_options, run_scheduled_process, wait_for_download_time
 
 ROOT = Path(__file__).resolve().parent
 CONFIG_PATH = ROOT / "config.json"
@@ -212,7 +212,7 @@ def run_source(
         wait_for_download_time(cfg)
         print("Starting separate thumbnail worker.")
         try:
-            thumbnail_process = subprocess.Popen(thumb_cmd)
+            thumbnail_process = subprocess.Popen(thumb_cmd, **process_group_options())
         except OSError as exc:
             thumbnail_process = None
             print(f"Could not start thumbnail worker: {exc}")
