@@ -47,17 +47,20 @@ def wait_for_download_time(
 ) -> bool:
     if not schedule_enabled(cfg):
         return not (should_stop and should_stop())
+    announced = False
     while not is_download_time(cfg):
         if should_stop and should_stop():
             return False
-        start = str(cfg.get("download_start", "02:00"))
-        end = str(cfg.get("download_end", "07:00"))
-        now = dt.datetime.now().astimezone()
-        print(
-            f"Download schedule closed ({now:%H:%M}). "
-            f"Waiting for {start}–{end} local time.",
-            flush=True,
-        )
+        if not announced:
+            start = str(cfg.get("download_start", "02:00"))
+            end = str(cfg.get("download_end", "07:00"))
+            now = dt.datetime.now().astimezone()
+            print(
+                f"Download schedule closed ({now:%H:%M}). "
+                f"Waiting for {start}–{end} local time.",
+                flush=True,
+            )
+            announced = True
         time.sleep(max(1, poll_seconds))
     return not (should_stop and should_stop())
 
