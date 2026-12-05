@@ -433,7 +433,8 @@ def cancel_download(job_id: str) -> dict:
 def _run_batch_download(job_id: str, source_url: str, source_type: str, proxy: str | None) -> None:
     try:
         cfg = load_config()
-        wait_for_download_time(cfg)
+        if not wait_for_download_time(cfg, should_stop=lambda: JOBS.get(job_id, {}).get("cancel_requested", False)):
+            return
         command = build_command(find_ytdlp(), source_url, cfg, source_type=source_type, proxy=proxy, include_thumbnail=True)
         command.insert(-1, "--newline")
         with JOBS_LOCK:
@@ -458,6 +459,7 @@ def _run_batch_download(job_id: str, source_url: str, source_type: str, proxy: s
         code, paused = run_scheduled_process(
             command, cfg, on_output=record_line,
             on_start=lambda process: _set_job_process(job_id, "process", process),
+            should_stop=lambda: JOBS.get(job_id, {}).get("cancel_requested", False),
         )
         with JOBS_LOCK:
             job = JOBS[job_id]
