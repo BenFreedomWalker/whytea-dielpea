@@ -72,6 +72,7 @@ def run_scheduled_process(
     *,
     extra_processes: Iterable[subprocess.Popen] = (),
     on_output: Callable[[str], None] | None = None,
+    on_start: Callable[[subprocess.Popen], None] | None = None,
     wait: bool = True,
 ) -> tuple[int, bool]:
     """Run a process only inside the configured window; terminate at its end.
@@ -91,6 +92,8 @@ def run_scheduled_process(
         errors="replace",
         bufsize=1,
     )
+    if on_start:
+        on_start(process)
     monitored = [process, *list(extra_processes)]
     lines: queue.Queue[str | None] = queue.Queue()
 
