@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Local-time download-window scheduling shared by Whytea download workers."""
+from __future__ import annotations
+
+import datetime as dt
+import queue
+import subprocess
+import threading
+import time
+from collections.abc import Callable, Iterable
+
+
+SCHEDULE_PAUSED = 75
+
+
+def _parse_time(value: object, key: str) -> dt.time:
+    try:
+        hour, minute = str(value).split(":", 1)
+        parsed = dt.time(int(hour), int(minute))
+    except (TypeError, ValueError):
+        raise ValueError(f"download schedule {key} must use HH:MM (24-hour time).")
+    return parsed
+
+
+def schedule_enabled(cfg: dict) -> bool:
+    return bool(cfg.get("download_schedule_enabled", False))
+
+
+def is_download_time(cfg: dict, now: dt.datetime | None = None) -> bool:
+    if not schedule_enabled(cfg):
+        return True
+    now = now or dt.datetime.now().astimezone()
+    start = _parse_time(cfg.get("download_start", "02:00"), "download_start")
+    end = _parse_time(cfg.get("download_end", "07:00"), "download_end")
+    if start == end:
+        raise ValueError("download schedule start and end times must be different.")
+    current = now.timetz().replace(tzinfo=None)
+    if start < end:
+        return start <= current < end
+    return current >= start or current < end
+
+
+def wait_for_download_time(cfg: dict, *, poll_seconds: int = 20) -> None:
+    if not schedule_enabled(cfg):
+        return
+    while not is_download_time(cfg):
+        start = str(cfg.get("download_start", "02:00"))
+        end = str(cfg.get("download_end", "07:00"))
+        now = dt.datetime.now().astimezone()
+        print(
+            f"Download schedule closed ({now:%H:%M}). "
+            f"Waiting for {start}–{end} local time.",
+            flush=True,
+        )
+        time.sleep(max(1, poll_seconds))
+
+
+def _stop_process(process: subprocess.Popen) -> None:
+    if process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=8)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+
+
+def run_scheduled_process(
+    command: list[str],
+    cfg: dict,
+    *,
+    extra_processes: Iterable[subprocess.Popen] = (),
+    on_output: Callable[[str], None] | None = None,
+    wait: bool = True,
+) -> tuple[int, bool]:
+    """Run a process only inside the configured window; terminate at its end.
+
+    Returns (exit_code, paused_by_schedule). yt-dlp can resume partial files
+    because Whytea already enables --continue and --download-archive.
+    """
+    if wait:
+        wait_for_download_time(cfg)
+
+    process = subprocess.Popen(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+    )
+    monitored = [process, *list(extra_processes)]
+    lines: queue.Queue[str | None] = queue.Queue()
+
+    def read_output() -> None:
+        assert process.stdout is not None
+        try:
+            for line in process.stdout:
+                lines.put(line.rstrip())
+        finally:
+            lines.put(None)
+
+    reader = threading.Thread(target=read_output, daemon=True)
+    reader.start()
+    stream_finished = False
+
+    while True:
+        if schedule_enabled(cfg) and not is_download_time(cfg):
+            for item in monitored:
+                _stop_process(item)
+            reader.join(timeout=2)
+            if on_output:
+                on_output("[schedule] Window ended; download paused for the next window.")
+            return process.returncode if process.returncode is not None else SCHEDULE_PAUSED, True
+
+        try:
+            line = lines.get(timeout=0.5)
+            if line is None:
+                stream_finished = True
+            elif on_output and line:
+                on_output(line)
+        except queue.Empty:
+            pass
+
+        all_finished = all(item.poll() is not None for item in monitored)
+        if all_finished and stream_finished:
+            break
+
+    reader.join(timeout=2)
+    return process.returncode or 0, False
