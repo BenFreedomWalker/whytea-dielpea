@@ -316,6 +316,12 @@ def get_download_log(job_id: str) -> dict:
     return {"job_id": job_id, "status": status, "log": content[-60000:]}
 
 
+def _set_job_process(job_id: str, key: str, process: subprocess.Popen) -> None:
+    with JOBS_LOCK:
+        if job_id in JOBS:
+            JOBS[job_id][key] = process
+
+
 def _run_thumbnail_worker(job_id: str, video_id: str, proxy: str | None, cfg: dict) -> None:
     try:
         ytdlp = find_ytdlp()
@@ -359,6 +365,7 @@ def _run_thumbnail_worker(job_id: str, video_id: str, proxy: str | None, cfg: di
         code, paused = run_scheduled_process(
             command, cfg,
             on_output=lambda line: _append_log(job_id, "[thumbnail] " + line),
+            on_start=lambda process: _set_job_process(job_id, "thumbnail_process", process),
         )
         if paused:
             _append_log(job_id, "[thumbnail] Paused until the next download window")
@@ -391,7 +398,10 @@ def _run_download(job_id: str, video_id: str, proxy: str | None) -> None:
                 del tail[:-35]
                 JOBS[job_id]["output"] = tail[-12:]
 
-        code, paused = run_scheduled_process(command, cfg, on_output=record_line)
+        code, paused = run_scheduled_process(
+            command, cfg, on_output=record_line,
+            on_start=lambda process: _set_job_process(job_id, "process", process),
+        )
         thumb_thread.join(timeout=185)
         with JOBS_LOCK:
             job = JOBS[job_id]
@@ -463,7 +473,10 @@ def _run_batch_download(job_id: str, source_url: str, source_type: str, proxy: s
                     JOBS[job_id]["progress"] = min(100.0, max(0.0, float(match.group(1))))
                 JOBS[job_id]["output"] = tail[-12:]
 
-        code, paused = run_scheduled_process(command, cfg, on_output=record_line)
+        code, paused = run_scheduled_process(
+            command, cfg, on_output=record_line,
+            on_start=lambda process: _set_job_process(job_id, "process", process),
+        )
         with JOBS_LOCK:
             job = JOBS[job_id]
             cancelled = job.get("cancel_requested", False)
