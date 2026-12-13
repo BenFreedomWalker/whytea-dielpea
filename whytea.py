@@ -95,6 +95,7 @@ def build_command(
 
         "--extractor-args",
         "youtube:player_js_variant=tv",
+        "youtube:player_client=web_embedded",
 
         "--format",
         format_override or str(cfg.get("format_selector") or "398+bestaudio/398"),
