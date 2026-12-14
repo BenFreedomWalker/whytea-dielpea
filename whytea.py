@@ -352,7 +352,7 @@ def main() -> int:
     if args.command == "formats" or (args.command == "video" and args.list_formats):
         cmd = [
             ytdlp, "--list-formats",
-            "--extractor-args",
+            "--extractor-args", "youtube:player_client=default",
             "--remote-components", "ejs:npm",
         ]
         if proxy:
